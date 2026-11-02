@@ -184,7 +184,8 @@ public record OcrResult(
     decimal? IptalKdvToplami = null,
     decimal? IptalSatisToplami = null,
     decimal? Nakit = null,
-    decimal? Kredi = null
+    decimal? Kredi = null,
+    DateTime? ReportDate = null
 );
 
 public record DashboardSummary(

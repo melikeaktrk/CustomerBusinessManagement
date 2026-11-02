@@ -2137,7 +2137,7 @@ function Upload() {
             <form className="ocr-review" onSubmit={save}>
               <h2>Okunan bilgileri inceleyin</h2>
               <p>
-                Belge tipleri OCR ile okundu. Raporu onaylayarak kaydedebilirsiniz.
+                Belge tipleri OCR ile okundu ve rapordaki tekrar eden değerlerle çapraz doğrulandı. Boş kalan alanları rapordan girip onaylayabilirsiniz.
               </p>
               <h3>Belge tipleri</h3>
               <div className="form-grid ocr-document-types">
@@ -2154,7 +2154,25 @@ function Upload() {
                 ].map(([key, label]) => (
                   <div className="ocr-document-value" key={key}>
                     <span>{label}</span>
-                    <strong>{result[key] ?? "—"}</strong>
+                    <input
+                      type="number"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={result[key] ?? ""}
+                      placeholder="Okunamadı"
+                      onChange={(event) =>
+                        setResult({
+                          ...result,
+                          [key]:
+                            event.target.value === ""
+                              ? null
+                              : Number(event.target.value),
+                        })
+                      }
+                    />
+                    {(result[key] === null || result[key] === undefined) && (
+                      <small>Okunamadı — rapordan kontrol edip girin.</small>
+                    )}
                   </div>
                 ))}
               </div>

@@ -3,6 +3,7 @@ using CustomerBusinessManagement.Business;
 using CustomerBusinessManagement.DataAccess;
 using CustomerBusinessManagement.DTO;
 using CustomerBusinessManagement.Entities;
+using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -228,6 +229,35 @@ public class ApiModuleTests
     }
 
     [Fact]
+    public void OcrParserReadsReceiptCountWhenOcrRepeatsOkcLabelAndAddsAdedi()
+    {
+        var result = ZReportOcrParser.Parse(
+            """
+            BELGE TİPLERİ
+            OKC OKC FİŞLERİ ADEDİ 70
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            """
+        );
+
+        Assert.Equal(70, result.OksFisleriCount);
+    }
+
+    [Fact]
+    public void OcrParserPrefersTheReceiptCountWhenASeparateOcrPassReadsItCorrectly()
+    {
+        var result = ZReportOcrParser.ParseBest(
+        [
+            "BELGE TİPLERİ\nÖKC FİŞLERİ 10\n-SATIŞ TOPLAMI *10.385,00",
+            "ÖKC FİŞLERİ 70"
+        ]);
+
+        Assert.Equal(70, result.OksFisleriCount);
+    }
+
+    [Fact]
     public void OcrParserExtractsDocumentTypeValuesFromReceiptLayout()
     {
         var result = ZReportOcrParser.Parse(
@@ -255,6 +285,331 @@ public class ApiModuleTests
         Assert.Equal(10, result.IptalCount);
         Assert.Equal(194.07m, result.IptalKdvToplami);
         Assert.Equal(2135.00m, result.IptalSatisToplami);
+    }
+
+    [Theory]
+    [InlineData(98, 1509.42, 16603, 5530, 11073, 0, 3, 70.91, 780)]
+    [InlineData(88, 1989.98, 21890, 4425, 17465, 0, 10, 194.07, 2135)]
+    [InlineData(99, 1067.82, 11745, 2355, 9390, 0, 3, 8.64, 95)]
+    [InlineData(70, 944.16, 10385, 1490, 8895, 0, 2, 60.46, 665)]
+    public void OcrParserReadsDocumentTypesForReferenceReceipts(
+        int receiptCount,
+        decimal vat,
+        decimal sales,
+        decimal cash,
+        decimal credit,
+        decimal other,
+        int cancelledCount,
+        decimal cancelledVat,
+        decimal cancelledSales)
+    {
+        var result = ZReportOcrParser.Parse($"""
+            GÜNLÜK FİŞ DÖKÜMÜ
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ {receiptCount}
+            -KDV TOPLAMI *{vat.ToString("0.00", CultureInfo.InvariantCulture)}
+            -SATIŞ TOPLAMI *{sales.ToString("0.00", CultureInfo.InvariantCulture)}
+            -NAKİT *{cash.ToString("0.00", CultureInfo.InvariantCulture)}
+            -KREDİ *{credit.ToString("0.00", CultureInfo.InvariantCulture)}
+            -DİĞER *{other.ToString("0.00", CultureInfo.InvariantCulture)}
+            İPTAL {cancelledCount}
+            -KDV TOPLAMI *{cancelledVat.ToString("0.00", CultureInfo.InvariantCulture)}
+            -SATIŞ TOPLAMI *{cancelledSales.ToString("0.00", CultureInfo.InvariantCulture)}
+            SAYAÇLAR
+            """);
+
+        Assert.Equal(receiptCount, result.OksFisleriCount);
+        Assert.Equal(vat, result.KdvToplami);
+        Assert.Equal(sales, result.SatisToplami);
+        Assert.Equal(cash, result.Nakit);
+        Assert.Equal(credit, result.Kredi);
+        Assert.Equal(other, result.Diger);
+        Assert.Equal(cancelledCount, result.IptalCount);
+        Assert.Equal(cancelledVat, result.IptalKdvToplami);
+        Assert.Equal(cancelledSales, result.IptalSatisToplami);
+    }
+
+    [Fact]
+    public void OcrParserUsesPaymentAndCounterCrossChecksForNoisyFullReceipt()
+    {
+        var result = ZReportOcrParser.ParseBest(
+        [
+            """
+            GÜNLÜK FİŞ DÖKÜMÜ
+            TOPLAM *10.385,00
+            ÖDEME BİLGİLERİ
+            NAKİT 21
+            TOPLAM *1.490,00
+            KREDİ 39
+            TOPLAM *6.835,00
+            KAREKOD KART 10
+            TOPLAM *2.060,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 70
+            -KDV TOPLAMI *944,16
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            İPTAL 2
+            -KDV TOPLAMI *60,46
+            -SATIŞ TOPLAMI *665,00
+            SAYAÇLAR
+            MÜŞTERİ FİŞİ ADETİ 70
+            SATIŞ İPTAL 2
+            SATIŞ İPTAL TUTAR *665,00
+            """
+        ]);
+
+        Assert.Equal(70, result.OksFisleriCount);
+        Assert.Equal(8895m, result.Kredi);
+        Assert.Equal(0m, result.Diger);
+        Assert.Equal(665m, result.IptalSatisToplami);
+    }
+
+    [Fact]
+    public void OcrParserPrefersFullPassCountersOverCropWithoutCounters()
+    {
+        var result = ZReportOcrParser.ParseBest(
+        [
+            """
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 10
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            İPTAL 2
+            -SATIŞ TOPLAMI *665,00
+            SAYAÇLAR
+            """,
+            """
+            GÜNLÜK FİŞ DÖKÜMÜ
+            TOPLAM *10.385,00
+            ÖDEME BİLGİLERİ
+            NAKİT
+            TOPLAM *1.490,00
+            KREDİ
+            TOPLAM *8.895,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 70
+            -KDV TOPLAMI *944,16
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            İPTAL 2
+            -KDV TOPLAMI *60,46
+            -SATIŞ TOPLAMI *665,00
+            SAYAÇLAR
+            MÜŞTERİ FİŞİ ADETİ 70
+            SATIŞ İPTAL TUTAR *665,00
+            """
+        ]);
+
+        Assert.Equal(70, result.OksFisleriCount);
+        Assert.Equal(665m, result.IptalSatisToplami);
+    }
+
+    [Fact]
+    public void OcrParserDerivesReceiptCountFromPaymentCountsWhenLabelIsUnreadable()
+    {
+        var result = ZReportOcrParser.Parse(
+            """
+            ÖDEME BİLGİLERİ
+            NAKİT 21
+            TOPLAM *1.490,00
+            KREDİ 39
+            TOPLAM *6.835,00
+            KAREKOD KART 10
+            TOPLAM *2.060,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            SAYAÇLAR
+            """
+        );
+
+        Assert.Equal(70, result.OksFisleriCount);
+    }
+
+    [Fact]
+    public void OcrParserRejectsMisreadReceiptCountUsingPaymentCounts()
+    {
+        // Gerçek hata: "ÖKC FİŞLERİ 70" OCR'da 10 okunuyor; ödeme adetleri toplamı 70'tir.
+        var result = ZReportOcrParser.Parse(
+            """
+            GÜNLÜK FİŞ DÖKÜMÜ
+            TOPLAM *10.385,00
+            ÖDEME BİLGİLERİ
+            NAKİT 21
+            TOPLAM *1.490,00
+            KREDİ 39
+            TOPLAM *6.835,00
+            KAREKOD KART 10
+            TOPLAM *2.060,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 10
+            -KDV TOPLAMI *944,16
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            İPTAL 2
+            -KDV TOPLAMI *60,46
+            -SATIŞ TOPLAMI *665,00
+            SAYAÇLAR
+            """
+        );
+
+        Assert.Equal(70, result.OksFisleriCount);
+        Assert.Equal(10385m, result.SatisToplami);
+    }
+
+    [Fact]
+    public void OcrParserKeepsDocumentReceiptCountWhenPaymentCountIsIncomplete()
+    {
+        var result = ZReportOcrParser.Parse(
+            """
+            GÜNLÜK FİŞ DÖKÜMÜ
+            TOPLAM *10.385,00
+            ÖDEME BİLGİLERİ
+            NAKİT
+            TOPLAM *1.490,00
+            KREDİ 39
+            TOPLAM *6.835,00
+            KAREKOD KART 10
+            TOPLAM *2.060,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 10
+            -SATIŞ TOPLAMI *10.385,00
+            """
+        );
+
+        Assert.Equal(10, result.OksFisleriCount);
+    }
+
+    [Fact]
+    public void OcrParserCorrectsStrayDigitsUsingRedundantReceiptSections()
+    {
+        // Gerçek hata: 21.890 -> 421.890, KDV 1.989,98 -> 21.890, DİĞER 0 -> 600.
+        var result = ZReportOcrParser.Parse(
+            """
+            TARİH : 25/06/2026
+            GÜNLÜK FİŞ DÖKÜMÜ
+            TOPLAM *21.890,00
+            TOPKDV *1.989,98
+            KDV BİLGİLERİ
+            KDV %10.00 *1.989,98
+            TOPLAM *21.890,00
+            ÖDEME BİLGİLERİ
+            NAKİT 26
+            TOPLAM *4.425,00
+            KREDİ 56
+            TOPLAM *15.945,00
+            KAREKOD KART 6
+            TOPLAM *1.520,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 88
+            -KDV TOPLAMI *21.890,00
+            -SATIŞ TOPLAMI *421.890,00
+            -NAKİT *4.425,00
+            -KREDİ *416.865,00
+            -DİĞER *600,00
+            İPTAL 10
+            -KDV TOPLAMI *194,07
+            -SATIŞ TOPLAMI *2.135,00
+            SAYAÇLAR
+            """
+        );
+
+        Assert.Equal(88, result.OksFisleriCount);
+        Assert.Equal(1989.98m, result.KdvToplami);
+        Assert.Equal(21890m, result.SatisToplami);
+        Assert.Equal(4425m, result.Nakit);
+        Assert.Equal(17465m, result.Kredi);
+        Assert.Equal(0m, result.Diger);
+        Assert.Equal(10, result.IptalCount);
+        Assert.Equal(194.07m, result.IptalKdvToplami);
+        Assert.Equal(2135m, result.IptalSatisToplami);
+        Assert.Equal(new DateTime(2026, 6, 25), result.ReportDate);
+    }
+
+    [Fact]
+    public void OcrParserKeepsFieldsFromOtherPassesWhenTheBestPassMissesThem()
+    {
+        var result = ZReportOcrParser.ParseBest(
+        [
+            """
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            İPTAL 2
+            -KDV TOPLAMI *60,46
+            -SATIŞ TOPLAMI *665,00
+            SAYAÇLAR
+            """,
+            """
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 70
+            -KDV TOPLAMI *944,16
+            -SATIŞ TOPLAMI *10.385,00
+            -NAKİT *1.490,00
+            -KREDİ *8.895,00
+            -DİĞER *0,00
+            İPTAL 2
+            -KDV TOPLAMI *60,46
+            -SATIŞ TOPLAMI *665,00
+            SAYAÇLAR
+            """
+        ]);
+
+        Assert.Equal(70, result.OksFisleriCount);
+        Assert.Equal(944.16m, result.KdvToplami);
+    }
+
+    [Fact]
+    public void OcrParserReadsCountsWhenValuesWrapToTheNextLine()
+    {
+        var result = ZReportOcrParser.Parse(
+            """
+            ÖDEME BİLGİLERİ
+            NAKİT
+            21
+            TOPLAM
+            *1.490,00
+            KREDİ
+            39
+            TOPLAM
+            *6.835,00
+            KAREKOD KART
+            10
+            TOPLAM
+            *2.060,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ
+            10
+            -SATIŞ TOPLAMI
+            *10.385,00
+            -NAKİT
+            *1.490,00
+            -KREDİ
+            *8.895,00
+            -DİĞER
+            *0,00
+            SAYAÇLAR
+            MÜŞTERİ FİŞİ ADETİ
+            70
+            """
+        );
+
+        Assert.Equal(70, result.OksFisleriCount);
     }
 
     [Fact]
