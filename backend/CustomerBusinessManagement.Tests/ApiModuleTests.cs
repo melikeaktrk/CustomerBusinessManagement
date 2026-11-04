@@ -368,6 +368,55 @@ public class ApiModuleTests
     }
 
     [Fact]
+    public void OcrParserPrefersValidatedPaymentAndCounterValuesOverStrayDigits()
+    {
+        var result = ZReportOcrParser.ParseBest(
+        [
+            """
+            GÜNLÜK FİŞ DÖKÜMÜ
+            TOPLAM *21.395,00
+            TOPKDV *1.945,07
+            ÖDEME BİLGİLERİ
+            NAKİT 42
+            TOPLAM *4.345,00
+            KREDİ 79
+            TOPLAM *15.920,00
+            KAREKOD KART 7
+            TOPLAM *1.130,00
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 128
+            -KDV TOPLAMI *1.945,07
+            -SATIŞ TOPLAMI *21.395,00
+            -NAKİT *4.345,00
+            -KREDİ *17.050,00
+            -DİĞER *0,00
+            İPTAL 11
+            -KDV TOPLAMI *172,28
+            -SATIŞ TOPLAMI *1.895,00
+            SAYAÇLAR
+            MÜŞTERİ FİŞİ ADETİ 128
+            SATIŞ İPTAL 11
+            SATIŞ İPTAL TUTAR *1.895,00
+            """,
+            """
+            BELGE TİPLERİ
+            ÖKC FİŞLERİ 1945
+            -KDV TOPLAMI *45,07
+            -SATIŞ TOPLAMI *1.095,00
+            -NAKİT *4.345,00
+            -KREDİ *17.050,00
+            İPTAL 8
+            """
+        ]);
+
+        Assert.Equal(128, result.OksFisleriCount);
+        Assert.Equal(1945.07m, result.KdvToplami);
+        Assert.Equal(21395m, result.SatisToplami);
+        Assert.Equal(11, result.IptalCount);
+        Assert.Equal(1895m, result.IptalSatisToplami);
+    }
+
+    [Fact]
     public void OcrParserPrefersFullPassCountersOverCropWithoutCounters()
     {
         var result = ZReportOcrParser.ParseBest(

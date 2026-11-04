@@ -223,6 +223,20 @@ internal static class ZReportReconciler
             }
         }
 
+        // Ödeme toplamları, OCR'ın üst bölümde yanlış bir satış adayı üretmesi
+        // durumunda güvenilir bir matematiksel çapraz kontroldür.
+        var paymentSalesCandidate = salesVotes.Keys
+            .Where(salesValue => cashTotal.HasValue && cardTotal.HasValue)
+            .Where(salesValue =>
+                Math.Abs(salesValue - cashTotal.Value - cardTotal.Value
+                    - otherVotes.Keys.FirstOrDefault(value =>
+                        Math.Abs(salesValue - cashTotal.Value - cardTotal.Value - value) < 0.01m)) < 0.01m)
+            .OrderByDescending(value => salesVotes[value])
+            .FirstOrDefault();
+        if (paymentSalesCandidate != 0m
+            && salesVotes.GetValueOrDefault(paymentSalesCandidate) >= 1)
+            salesTotal = paymentSalesCandidate;
+
         // 3) Diğer: hesaplanan fark güçlü kanıtla desteklenirse onu, yoksa okunan DİĞER değerini kullan.
         decimal? otherTotal;
         var otherPick = other.Best();
@@ -263,11 +277,20 @@ internal static class ZReportReconciler
             && (value > 0m || !salesTotal.HasValue || salesTotal.Value == 0m)
             && value == decimal.Truncate(value);
         var okcVotes = okc.Votes(IsReceiptCount);
+        var counterOkc = scans.SelectMany(scan => scan.OkcCounter)
+            .Where(value => IsReceiptCount(value))
+            .GroupBy(value => value)
+            .OrderByDescending(group => group.Count())
+            .Select(group => (decimal?)group.Key)
+            .FirstOrDefault();
         // The focused document-type OCR pass is more reliable for this field than
         // a noisy full-page pass that commonly turns the leading 7 into 1.
-        decimal? okcPick = okcVotes.Count == 0
-            ? null
-            : okcVotes.OrderByDescending(pair => pair.Key).First().Key;
+        decimal? okcPick = counterOkc
+            ?? (okcVotes.Count == 0
+                ? null
+                : okcVotes.OrderByDescending(pair => pair.Value)
+                    .ThenByDescending(pair => pair.Key)
+                    .First().Key);
         // Ödeme bölümündeki adetlerden biri OCR tarafından atlanabilir (ör. NAKİT
         // satırındaki "21" okunmadığında toplam 49 olur). Belge tipleri bölümündeki
         // açık ÖKC adedini, çapraz doğrulama adayı bulunamazsa boş bırakma.
@@ -277,8 +300,15 @@ internal static class ZReportReconciler
             && value == decimal.Truncate(value));
 
         // 6) İptaller.
-        decimal? cancelCountPick = cancelCount.Best(value => value >= 0m && value <= 100000m
-            && value == decimal.Truncate(value));
+        var counterCancel = scans.SelectMany(scan => scan.CancelCountCounter)
+            .Where(value => value >= 0m && value <= 100000m && value == decimal.Truncate(value))
+            .GroupBy(value => value)
+            .OrderByDescending(group => group.Count())
+            .Select(group => (decimal?)group.Key)
+            .FirstOrDefault();
+        decimal? cancelCountPick = counterCancel
+            ?? cancelCount.Best(value => value >= 0m && value <= 100000m
+                && value == decimal.Truncate(value));
         decimal? cancelSalesPick = cancelSales.Best(value =>
             !salesTotal.HasValue || value <= salesTotal.Value + 0.005m);
         decimal? cancelVatPick = cancelVat.Best(value =>

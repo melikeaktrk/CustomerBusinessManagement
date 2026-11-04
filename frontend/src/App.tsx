@@ -1992,13 +1992,19 @@ function Upload() {
     const d = {
       reportDate: result?.reportDate ?? new Date().toISOString(),
     } as Record<string, any>;
+    const grossSales = Number(
+      result?.satisToplami ?? result?.grossSales ?? 0,
+    );
+    const totalVat = Number(result?.kdvToplami ?? result?.totalVat ?? 0);
+    const cashAmount = Number(result?.nakit ?? result?.cashAmount ?? 0);
+    const cardAmount = Number(result?.kredi ?? result?.cardAmount ?? 0);
+    d.grossSales = grossSales;
+    d.totalVat = totalVat;
+    d.netSales = grossSales - totalVat;
+    d.cashAmount = cashAmount;
+    d.cardAmount = cardAmount;
+    d.totalAmount = cashAmount + cardAmount;
     for (const k of [
-      "grossSales",
-      "totalVat",
-      "netSales",
-      "cashAmount",
-      "cardAmount",
-      "totalAmount",
       "kdvToplami",
       "satisToplami",
       "diger",
