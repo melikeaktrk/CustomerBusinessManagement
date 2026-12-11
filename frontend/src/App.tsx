@@ -1242,7 +1242,9 @@ function DataPage() {
         {
           table: {
             headerRows: 1,
-            widths: customerExport ? [1.35, 1.25, 1, 1.65, 1] : columns.map(() => "*"),
+            widths: customerExport
+              ? [145, 145, 115, 230, 130]
+              : columns.map(() => "*"),
             body: tableBody,
           },
           layout: customerExport
