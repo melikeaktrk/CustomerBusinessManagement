@@ -1,5 +1,9 @@
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using CustomerBusinessManagement.DataAccess;
@@ -8,10 +12,6 @@ using CustomerBusinessManagement.Entities;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Processing;
 
 namespace CustomerBusinessManagement.Business;
 
@@ -289,26 +289,11 @@ public sealed class ZReportOcrService(IConfiguration configuration) : IZReportOc
         if (documentLine is null || countersLine is null || countersLine.Top <= documentLine.Top)
             return null;
 
-        try
-        {
-            using var image = Image.Load(source);
-            var top = Math.Max(0, documentLine.Top - 12);
-            var bottom = Math.Min(image.Height, countersLine.Top + countersLine.Height + 12);
-            if (bottom <= top + 8) return null;
-
-            var crop = image.Clone(context => context
-                .Crop(new Rectangle(0, top, image.Width, bottom - top))
-                .Resize(image.Width * 2, (bottom - top) * 2)
-                .Grayscale()
-                .Contrast(1.6f));
-            using var output = new MemoryStream();
-            crop.Save(output, new PngEncoder());
-            return output.ToArray();
-        }
-        catch (UnknownImageFormatException)
-        {
-            return null;
-        }
+        using var image = TryLoadBitmap(source);
+        if (image is null) return null;
+        var top = Math.Max(0, documentLine.Top - 12);
+        var bottom = Math.Min(image.Height, countersLine.Top + countersLine.Height + 12);
+        return bottom <= top + 8 ? null : ProcessImage(source, 0, top, image.Width, bottom - top, 2, 1.6f);
     }
 
     private static byte[]? TryCropReceiptCountLine(byte[] source, OcrSpaceOverlay? overlay)
@@ -319,30 +304,11 @@ public sealed class ZReportOcrService(IConfiguration configuration) : IZReportOc
             && NormalizeOverlayText(line.Text).Contains("fis", StringComparison.Ordinal));
         if (receiptLine is null) return null;
 
-        try
-        {
-            using var image = Image.Load(source);
-            var top = Math.Max(0, receiptLine.Top - Math.Max(8, receiptLine.Height));
-            var bottom = Math.Min(image.Height, receiptLine.Top + receiptLine.Height * 2);
-            if (bottom <= top + 8) return null;
-
-            var crop = image.Clone(context => context
-                .Crop(new Rectangle(0, top, image.Width, bottom - top))
-                .Resize(image.Width * 4, (bottom - top) * 4)
-                .Grayscale()
-                .Contrast(2.0f));
-            using var output = new MemoryStream();
-            crop.Save(output, new PngEncoder());
-            return output.ToArray();
-        }
-        catch (UnknownImageFormatException)
-        {
-            return null;
-        }
-        catch (InvalidImageContentException)
-        {
-            return null;
-        }
+        using var image = TryLoadBitmap(source);
+        if (image is null) return null;
+        var top = Math.Max(0, receiptLine.Top - Math.Max(8, receiptLine.Height));
+        var bottom = Math.Min(image.Height, receiptLine.Top + receiptLine.Height * 2);
+        return bottom <= top + 8 ? null : ProcessImage(source, 0, top, image.Width, bottom - top, 4, 2.0f);
     }
 
     private static byte[]? TryCropReceiptCountValue(byte[] source, OcrSpaceOverlay? overlay)
@@ -353,60 +319,23 @@ public sealed class ZReportOcrService(IConfiguration configuration) : IZReportOc
             && NormalizeOverlayText(line.Text).Contains("fis", StringComparison.Ordinal));
         if (receiptLine is null) return null;
 
-        try
-        {
-            using var image = Image.Load(source);
-            var top = Math.Max(0, receiptLine.Top - Math.Max(10, receiptLine.Height));
-            var bottom = Math.Min(image.Height, receiptLine.Top + receiptLine.Height * 2);
-            var left = (int)(image.Width * 0.52f);
-            if (bottom <= top + 8 || left >= image.Width - 8) return null;
-
-            var crop = image.Clone(context => context
-                .Crop(new Rectangle(left, top, image.Width - left, bottom - top))
-                .Resize((image.Width - left) * 6, (bottom - top) * 6)
-                .Grayscale()
-                .Contrast(2.2f));
-            using var output = new MemoryStream();
-            crop.Save(output, new PngEncoder());
-            return output.ToArray();
-        }
-        catch (UnknownImageFormatException)
-        {
-            return null;
-        }
-        catch (InvalidImageContentException)
-        {
-            return null;
-        }
+        using var image = TryLoadBitmap(source);
+        if (image is null) return null;
+        var top = Math.Max(0, receiptLine.Top - Math.Max(10, receiptLine.Height));
+        var bottom = Math.Min(image.Height, receiptLine.Top + receiptLine.Height * 2);
+        var left = (int)(image.Width * 0.52f);
+        return bottom <= top + 8 || left >= image.Width - 8 ? null
+            : ProcessImage(source, left, top, image.Width - left, bottom - top, 6, 2.2f);
     }
 
     private static byte[]? TryEnhanceFullImage(byte[] source)
     {
-        try
-        {
-            using var image = Image.Load(source);
-            var width = image.Width;
-            var height = image.Height;
-            var scale = width < 1400 ? 1.5f : 1f;
-            var targetWidth = (int)(width * scale);
-            var targetHeight = (int)(height * scale);
-            image.Mutate(context => context
-                .Resize(targetWidth, targetHeight)
-                .Grayscale()
-                .Contrast(1.4f));
-            using var output = new MemoryStream();
-            image.Save(output, new JpegEncoder { Quality = 80 });
-            // OCR.space ücretsiz planı 1 MB üstünü reddeder.
-            return output.Length > 1_000_000 ? null : output.ToArray();
-        }
-        catch (UnknownImageFormatException)
-        {
-            return null;
-        }
-        catch (InvalidImageContentException)
-        {
-            return null;
-        }
+        using var image = TryLoadBitmap(source);
+        if (image is null) return null;
+        var scale = image.Width < 1400 ? 1.5f : 1f;
+        var bytes = ProcessImage(source, 0, 0, image.Width, image.Height, scale, 1.4f, jpeg: true);
+        // OCR.space ücretsiz planı 1 MB üstünü reddeder.
+        return bytes is { Length: <= 1_000_000 } ? bytes : null;
     }
 
     private static byte[]? TryCropDocumentTypesRegion(
@@ -415,91 +344,89 @@ public sealed class ZReportOcrService(IConfiguration configuration) : IZReportOc
         float bottomFraction
     )
     {
-        try
-        {
-            using var image = Image.Load(source);
-            var top = (int)(image.Height * topFraction);
-            var bottom = (int)(image.Height * bottomFraction);
-            if (bottom <= top + 16) return null;
-
-            var crop = image.Clone(context => context
-                .Crop(new Rectangle(0, top, image.Width, bottom - top))
-                .Resize(image.Width * 3, (bottom - top) * 3)
-                .Grayscale()
-                .Contrast(2.0f));
-            using var output = new MemoryStream();
-            crop.Save(output, new PngEncoder());
-            return output.ToArray();
-        }
-        catch (UnknownImageFormatException)
-        {
-            return null;
-        }
-        catch (InvalidImageContentException)
-        {
-            return null;
-        }
+        using var image = TryLoadBitmap(source);
+        if (image is null) return null;
+        var top = (int)(image.Height * topFraction);
+        var bottom = (int)(image.Height * bottomFraction);
+        return bottom <= top + 16 ? null : ProcessImage(source, 0, top, image.Width, bottom - top, 3, 2.0f);
     }
 
     private static byte[]? TryCropDocumentTypeValue(byte[] source)
     {
-        try
-        {
-            using var image = Image.Load(source);
-            var top = 0;
-            var bottom = Math.Max(16, (int)(image.Height * 0.35f));
-            var left = (int)(image.Width * 0.58f);
-            var width = image.Width - left;
-            if (width <= 8 || bottom <= top + 8) return null;
-
-            var crop = image.Clone(context => context
-                .Crop(new Rectangle(left, top, width, bottom - top))
-                .Resize(width * 6, (bottom - top) * 6)
-                .Grayscale()
-                .Contrast(2.2f));
-            using var output = new MemoryStream();
-            crop.Save(output, new PngEncoder());
-            return output.ToArray();
-        }
-        catch (UnknownImageFormatException)
-        {
-            return null;
-        }
-        catch (InvalidImageContentException)
-        {
-            return null;
-        }
+        using var image = TryLoadBitmap(source);
+        if (image is null) return null;
+        var bottom = Math.Max(16, (int)(image.Height * 0.35f));
+        var left = (int)(image.Width * 0.58f);
+        var width = image.Width - left;
+        return width <= 8 || bottom <= 8 ? null : ProcessImage(source, left, 0, width, bottom, 6, 2.2f);
     }
 
     private static byte[]? TryCropFocusedReceiptCount(byte[] source)
     {
+        using var image = TryLoadBitmap(source);
+        if (image is null) return null;
+        var left = (int)(image.Width * 0.68f);
+        var top = (int)(image.Height * 0.08f);
+        var width = (int)(image.Width * 0.12f);
+        var height = (int)(image.Height * 0.14f);
+        return width <= 8 || height <= 8 ? null
+            : ProcessImage(source, left, top, width, height, 10, 2.5f, threshold: 0.55f);
+    }
+
+    // System.Drawing.Common uses the Windows imaging stack available on MonsterASP.NET.
+    // Keep all crop/scale/grayscale operations in one place so malformed uploads fail closed.
+    private static Bitmap? TryLoadBitmap(byte[] source)
+    {
         try
         {
-            using var image = Image.Load(source);
-            var left = (int)(image.Width * 0.68f);
-            var top = (int)(image.Height * 0.08f);
-            var width = (int)(image.Width * 0.12f);
-            var height = (int)(image.Height * 0.14f);
-            if (width <= 8 || height <= 8) return null;
+            using var stream = new MemoryStream(source, writable: false);
+            using var decoded = new Bitmap(stream);
+            return new Bitmap(decoded);
+        }
+        catch (ArgumentException) { return null; }
+        catch (ExternalException) { return null; }
+        catch (OutOfMemoryException) { return null; }
+    }
 
-            var crop = image.Clone(context => context
-                .Crop(new Rectangle(left, top, width, height))
-                .Resize(width * 10, height * 10)
-                .Grayscale()
-                .Contrast(2.5f)
-                .BinaryThreshold(0.55f));
-            using var output = new MemoryStream();
-            crop.Save(output, new PngEncoder());
-            return output.ToArray();
-        }
-        catch (UnknownImageFormatException)
+    private static byte[]? ProcessImage(
+        byte[] source, int left, int top, int width, int height, float scale,
+        float contrast, bool jpeg = false, float? threshold = null)
+    {
+        using var original = TryLoadBitmap(source);
+        if (original is null || width <= 0 || height <= 0 || left < 0 || top < 0
+            || left + width > original.Width || top + height > original.Height) return null;
+
+        var outputWidth = Math.Max(1, (int)(width * scale));
+        var outputHeight = Math.Max(1, (int)(height * scale));
+        using var result = new Bitmap(outputWidth, outputHeight, PixelFormat.Format24bppRgb);
+        using (var graphics = Graphics.FromImage(result))
         {
-            return null;
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.DrawImage(original, new Rectangle(0, 0, outputWidth, outputHeight),
+                new Rectangle(left, top, width, height), GraphicsUnit.Pixel);
         }
-        catch (InvalidImageContentException)
+
+        var factor = (259f * (contrast * 255f + 255f)) / (255f * (259f - contrast * 255f));
+        for (var y = 0; y < result.Height; y++)
+        for (var x = 0; x < result.Width; x++)
         {
-            return null;
+            var pixel = result.GetPixel(x, y);
+            var gray = (int)(0.299f * pixel.R + 0.587f * pixel.G + 0.114f * pixel.B);
+            gray = Math.Clamp((int)(factor * (gray - 128) + 128), 0, 255);
+            if (threshold.HasValue) gray = gray / 255f >= threshold.Value ? 255 : 0;
+            result.SetPixel(x, y, Color.FromArgb(gray, gray, gray));
         }
+
+        using var output = new MemoryStream();
+        if (jpeg)
+        {
+            var encoder = ImageCodecInfo.GetImageEncoders().First(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
+            using var parameters = new EncoderParameters(1);
+            parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 80L);
+            result.Save(output, encoder, parameters);
+        }
+        else result.Save(output, ImageFormat.Png);
+        return output.ToArray();
     }
 
     private static bool IsDocumentTypesHeading(string text) =>
