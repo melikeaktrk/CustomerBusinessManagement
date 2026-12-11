@@ -746,7 +746,7 @@ const alanAdlari: Record<string, string> = {
   phone: "Telefon",
   email: "E-posta",
   address: "Adres",
-  taxNumber: "Vergi numarası",
+  taxNumber: "Alan adı",
   createdAt: "Kayıt tarihi",
   updatedAt: "Güncelleme tarihi",
   customerRegistrationDate: "Müşteri kayıt tarihi",
