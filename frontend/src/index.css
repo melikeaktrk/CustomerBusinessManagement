@@ -698,6 +698,18 @@ footer i {
   font-size: 10px;
   color: #687570;
 }
+.export-btn {
+  padding: 10px 16px;
+  border-color: #168365;
+  background: #168365;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.export-btn:hover {
+  background: #116c53;
+}
 .filter-panel {
   display: flex;
   align-items: end;

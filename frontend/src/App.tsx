@@ -1077,6 +1077,7 @@ function DataPage() {
   const [q, setQ] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(Boolean(routeFilter));
   const [filterType, setFilterType] = useState(routeFilter);
+  const [filterMonth, setFilterMonth] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [deleteCandidate, setDeleteCandidate] = useState<Row | null>(null);
@@ -1139,14 +1140,29 @@ function DataPage() {
   const shown = rows.filter((row) => {
     if (!JSON.stringify(row).toLowerCase().includes(q.toLowerCase()))
       return false;
+    const customerDate = row.customerRegistrationDate ?? row.createdAt;
+    if (segment === "customers" && filterMonth) {
+      const monthPart =
+        typeof customerDate === "string"
+          ? /^\d{4}-(\d{2})-/.exec(customerDate)?.[1]
+          : undefined;
+      const customerMonth = monthPart
+        ? Number(monthPart)
+        : customerDate
+          ? new Date(customerDate).getMonth() + 1
+          : 0;
+      if (customerMonth !== Number(filterMonth)) return false;
+    }
     const dateValue =
       row.transactionDate ?? row.reportDate ?? row.createdAt ?? row.hireDate;
     if (
+      segment !== "customers" &&
       dateFrom &&
       (!dateValue || new Date(dateValue) < new Date(`${dateFrom}T00:00:00`))
     )
       return false;
     if (
+      segment !== "customers" &&
       dateTo &&
       (!dateValue || new Date(dateValue) > new Date(`${dateTo}T23:59:59`))
     )
@@ -1165,8 +1181,17 @@ function DataPage() {
     return true;
   });
   async function exportShownRows() {
-    const columns = Object.keys(shown[0] ?? {});
-    if (!columns.length) {
+    const customerExport = segment === "customers";
+    const columns = customerExport
+      ? [
+          "customerName",
+          "companyName",
+          "phone",
+          "email",
+          "customerRegistrationDate",
+        ]
+      : Object.keys(shown[0] ?? {});
+    if (!shown.length || !columns.length) {
       setNotice({
         title: "Dışa aktarma",
         message: "Dışa aktarılacak kayıt bulunamadı.",
@@ -1174,10 +1199,21 @@ function DataPage() {
       return;
     }
     const tableBody = [
-      columns.map((column) => ({ text: alanEtiketi(column), style: "tableHeader" })),
+      columns.map((column) => ({
+        text:
+          customerExport && column === "customerName"
+            ? "Müşteri"
+            : alanEtiketi(column),
+        style: "tableHeader",
+      })),
       ...shown.map((row) =>
         columns.map((column) => {
-          const value = row[column];
+          const value =
+            column === "customerName"
+              ? `${capitalizeWords(row.firstName ?? "")} ${capitalizeWords(row.lastName ?? "")}${row.customerCode ? `\n${row.customerCode}` : ""}`.trim()
+              : column === "customerRegistrationDate"
+                ? (row.customerRegistrationDate ?? row.createdAt)
+                : row[column];
           if (value == null || value === "") return "—";
           if (/date|createdAt|updatedAt/i.test(column)) return formatDate(value);
           if (column === "transactionType") return displayValue(column, value, segment);
@@ -1190,20 +1226,41 @@ function DataPage() {
     ];
     const documentDefinition = {
       pageSize: "A4" as const,
-      pageOrientation: (columns.length > 6 ? "landscape" : "portrait") as
+      pageOrientation: (customerExport || columns.length > 6 ? "landscape" : "portrait") as
         | "landscape"
         | "portrait",
-      pageMargins: [24, 32, 24, 32] as [number, number, number, number],
-      defaultStyle: { font: "Roboto", fontSize: 8 },
+      pageMargins: (customerExport ? [36, 44, 36, 44] : [24, 32, 24, 32]) as [
+        number,
+        number,
+        number,
+        number,
+      ],
+      defaultStyle: { font: "Roboto", fontSize: customerExport ? 10 : 9 },
       content: [
         { text: `${sayfaAdlari[segment] ?? "Kayıtlar"} · Dışa Aktarım`, style: "title" },
         { text: `Oluşturulma tarihi: ${formatDate(new Date())} · ${shown.length} kayıt`, style: "subtitle" },
-        { table: { headerRows: 1, widths: columns.map(() => "*"), body: tableBody }, layout: "lightHorizontalLines" },
+        {
+          table: {
+            headerRows: 1,
+            widths: customerExport ? [1.35, 1.25, 1, 1.65, 1] : columns.map(() => "*"),
+            body: tableBody,
+          },
+          layout: customerExport
+            ? {
+                hLineColor: () => "#dce8e3",
+                vLineColor: () => "#e6eeea",
+                paddingLeft: () => 8,
+                paddingRight: () => 8,
+                paddingTop: () => 7,
+                paddingBottom: () => 7,
+              }
+            : "lightHorizontalLines",
+        },
       ],
       styles: {
-        title: { fontSize: 15, bold: true, color: "#263b35", margin: [0, 0, 0, 5] as [number, number, number, number] },
-        subtitle: { fontSize: 8, color: "#66736e", margin: [0, 0, 0, 14] as [number, number, number, number] },
-        tableHeader: { bold: true, color: "#ffffff", fillColor: "#16765c", fontSize: 8 },
+        title: { fontSize: customerExport ? 20 : 15, bold: true, color: "#263b35", margin: [0, 0, 0, 5] as [number, number, number, number] },
+        subtitle: { fontSize: customerExport ? 10 : 8, color: "#66736e", margin: [0, 0, 0, 14] as [number, number, number, number] },
+        tableHeader: { bold: true, color: "#ffffff", fillColor: "#16765c", fontSize: customerExport ? 10 : 8 },
       },
     };
     const [{ default: pdfMake }, { default: pdfFonts }] = await Promise.all([
@@ -1262,7 +1319,7 @@ function DataPage() {
           >
             ☷ Filtreler
           </button>
-          <button className="filter-btn" onClick={exportShownRows}>
+          <button className="filter-btn export-btn" onClick={exportShownRows}>
             ↓ PDF indir
           </button>
         </div>
@@ -1306,26 +1363,50 @@ function DataPage() {
                 </select>
               </label>
             )}
-            <label>
-              Başlangıç tarihi
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(event) => setDateFrom(event.target.value)}
-              />
-            </label>
-            <label>
-              Bitiş tarihi
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(event) => setDateTo(event.target.value)}
-              />
-            </label>
+            {segment === "customers" ? (
+              <label>
+                Kayıt ayı (tüm yıllar)
+                <select
+                  value={filterMonth}
+                  onChange={(event) => setFilterMonth(event.target.value)}
+                >
+                  <option value="">Tüm aylar</option>
+                  {Array.from({ length: 12 }, (_, index) => index + 1).map(
+                    (month) => (
+                      <option key={month} value={month}>
+                        {new Intl.DateTimeFormat("tr-TR", {
+                          month: "long",
+                        }).format(new Date(2024, month - 1, 1))}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+            ) : (
+              <>
+                <label>
+                  Başlangıç tarihi
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(event) => setDateFrom(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Bitiş tarihi
+                  <input
+                    type="date"
+                    value={dateTo}
+                    onChange={(event) => setDateTo(event.target.value)}
+                  />
+                </label>
+              </>
+            )}
             <button
               className="filter-btn"
               onClick={() => {
                 setFilterType("");
+                setFilterMonth("");
                 setDateFrom("");
                 setDateTo("");
               }}
