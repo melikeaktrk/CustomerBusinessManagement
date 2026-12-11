@@ -1229,7 +1229,7 @@ function DataPage() {
       pageOrientation: (customerExport || columns.length > 6 ? "landscape" : "portrait") as
         | "landscape"
         | "portrait",
-      pageMargins: (customerExport ? [36, 44, 36, 44] : [24, 32, 24, 32]) as [
+      pageMargins: (customerExport ? [24, 44, 24, 44] : [24, 32, 24, 32]) as [
         number,
         number,
         number,
@@ -1243,7 +1243,7 @@ function DataPage() {
           table: {
             headerRows: 1,
             widths: customerExport
-              ? [145, 145, 115, 230, 130]
+              ? [105, 115, 85, "*", 105]
               : columns.map(() => "*"),
             body: tableBody,
           },
